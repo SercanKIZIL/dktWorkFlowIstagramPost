@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import json
+from datetime import datetime
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
 from ai_service import AIService
@@ -15,6 +17,52 @@ class TelegramBot:
         self.ai_service = AIService()
         self.instagram_service = InstagramService()
         self.user_sessions = {}  # Kullanıcı oturumları
+        self.conversation_history = {}  # Konuşma geçmişi
+        self.load_conversation_history()
+    
+    def load_conversation_history(self):
+        """Konuşma geçmişini yükler"""
+        try:
+            with open('conversation_history.json', 'r', encoding='utf-8') as f:
+                self.conversation_history = json.load(f)
+        except FileNotFoundError:
+            self.conversation_history = {}
+    
+    def save_conversation_history(self):
+        """Konuşma geçmişini kaydeder"""
+        try:
+            with open('conversation_history.json', 'w', encoding='utf-8') as f:
+                json.dump(self.conversation_history, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.error(f"Konuşma geçmişi kaydedilemedi: {e}")
+    
+    def add_to_conversation_history(self, user_id: int, role: str, content: str):
+        """Konuşma geçmişine ekler"""
+        if user_id not in self.conversation_history:
+            self.conversation_history[user_id] = []
+        
+        self.conversation_history[user_id].append({
+            'role': role,
+            'content': content,
+            'timestamp': datetime.now().isoformat()
+        })
+        
+        # Son 10 mesajı tut
+        if len(self.conversation_history[user_id]) > 10:
+            self.conversation_history[user_id] = self.conversation_history[user_id][-10:]
+        
+        self.save_conversation_history()
+    
+    def get_conversation_context(self, user_id: int) -> str:
+        """Kullanıcının konuşma geçmişini döndürür"""
+        if user_id not in self.conversation_history:
+            return ""
+        
+        context = "Önceki konuşmalar:\n"
+        for msg in self.conversation_history[user_id][-5:]:  # Son 5 mesaj
+            context += f"{msg['role']}: {msg['content']}\n"
+        
+        return context
         
     async def start_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Bot başlatma komutu"""
@@ -22,7 +70,9 @@ class TelegramBot:
         self.user_sessions[user_id] = {
             'state': 'waiting_for_idea',
             'current_idea': None,
-            'generated_content': None
+            'generated_content': None,
+            'generated_image': None,
+            'feedback_count': 0
         }
         
         welcome_message = """
@@ -31,10 +81,10 @@ class TelegramBot:
 Merhaba! Ben senin Instagram post içeriklerini üretmek için buradayım.
 
 📝 **Nasıl çalışır:**
-1. Bir fikir paylaş
-2. AI içerik üretsin
-3. İçeriği gözden geçir
-4. Uygunsa Instagram'a paylaş
+• Sadece bir fikir yaz, ben içerik üreteyim
+• Beğenmediğin kısımları söyle, düzelteyim
+• Hafızamda son konuşmalarımızı tutuyorum
+• Her seferinde farklı görseller üretiyorum
 
 💡 **Örnek fikirler:**
 • Çocuklarda dil gelişimi
@@ -61,22 +111,37 @@ Bir fikir paylaşmaya başla! 🚀
         if session['state'] == 'waiting_for_idea':
             await self.process_idea(update, context, message_text)
         elif session['state'] == 'reviewing_content':
-            await self.process_review(update, context, message_text)
+            await self.process_feedback(update, context, message_text)
+        elif session['state'] == 'waiting_for_feedback':
+            await self.process_feedback(update, context, message_text)
     
     async def process_idea(self, update: Update, context: ContextTypes.DEFAULT_TYPE, idea: str):
         """Fikri işler ve AI içerik üretir"""
         user_id = update.effective_user.id
         session = self.user_sessions[user_id]
         
-        # Loading mesajı
-        loading_msg = await update.message.reply_text("🤖 AI içerik üretiyor... Lütfen bekleyin.")
+        # Konuşma geçmişine ekle
+        self.add_to_conversation_history(user_id, "user", idea)
         
-        # AI içerik üretimi
-        result = await self.ai_service.generate_post_content(idea)
+        # Loading mesajı
+        loading_msg = await update.message.reply_text("🤖 AI içerik ve görsel üretiyor... Lütfen bekleyin.")
+        
+        # Konuşma geçmişini al
+        conversation_context = self.get_conversation_context(user_id)
+        
+        # AI içerik üretimi (konuşma geçmişi ile)
+        enhanced_idea = f"{idea}\n\n{conversation_context}"
+        result = await self.ai_service.generate_post_content(enhanced_idea, "Dil konuşma terapisti")
         
         if result['success']:
             session['current_idea'] = idea
             session['generated_content'] = result['content']
+            
+            # Görsel üretimi
+            image_result = await self.ai_service.generate_image(result['content'])
+            if image_result['success']:
+                session['generated_image'] = image_result['image_url']
+            
             session['state'] = 'reviewing_content'
             
             # İçeriği göster
@@ -84,14 +149,19 @@ Bir fikir paylaşmaya başla! 🚀
             
             keyboard = [
                 [InlineKeyboardButton("✅ Uygun - Paylaş", callback_data="approve")],
-                [InlineKeyboardButton("❌ Uygun Değil", callback_data="reject")],
+                [InlineKeyboardButton("✏️ Düzenle", callback_data="edit")],
                 [InlineKeyboardButton("🔄 Yeniden Üret", callback_data="regenerate")]
             ]
             reply_markup = InlineKeyboardMarkup(keyboard)
             
+            message_text = f"📝 **Üretilen İçerik:**\n\n{content_preview}\n\n"
+            if session['generated_image']:
+                message_text += "🖼️ **Görsel de üretildi!**\n\n"
+            
+            message_text += "Bu içerik uygun mu? Beğenmediğin kısımları söyleyebilirsin."
+            
             await loading_msg.edit_text(
-                f"📝 **Üretilen İçerik:**\n\n{content_preview}\n\n"
-                f"Bu içerik uygun mu?",
+                message_text,
                 parse_mode='Markdown',
                 reply_markup=reply_markup
             )
@@ -100,15 +170,54 @@ Bir fikir paylaşmaya başla! 🚀
                 f"❌ Hata: {result['error']}\n\nLütfen tekrar deneyin."
             )
     
-    async def process_review(self, update: Update, context: ContextTypes.DEFAULT_TYPE, review_text: str):
-        """İçerik değerlendirmesini işler"""
-        await update.message.reply_text(
-            "Lütfen butonları kullanarak değerlendirme yapın.",
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("✅ Uygun - Paylaş", callback_data="approve"),
-                InlineKeyboardButton("❌ Uygun Değil", callback_data="reject")
-            ]])
-        )
+    async def process_feedback(self, update: Update, context: ContextTypes.DEFAULT_TYPE, feedback_text: str):
+        """Geri bildirimi işler ve içeriği düzenler"""
+        user_id = update.effective_user.id
+        session = self.user_sessions[user_id]
+        
+        # Konuşma geçmişine ekle
+        self.add_to_conversation_history(user_id, "user", f"Geri bildirim: {feedback_text}")
+        
+        # Loading mesajı
+        loading_msg = await update.message.reply_text("✏️ Geri bildiriminizi işliyorum...")
+        
+        # AI ile içeriği düzenle
+        edit_prompt = f"""
+        Mevcut içerik: {session['generated_content']}
+        
+        Kullanıcı geri bildirimi: {feedback_text}
+        
+        Bu geri bildirime göre içeriği düzenle. Kullanıcının istediği değişiklikleri yap.
+        """
+        
+        result = await self.ai_service.generate_post_content(edit_prompt, "Dil konuşma terapisti")
+        
+        if result['success']:
+            session['generated_content'] = result['content']
+            session['feedback_count'] += 1
+            
+            # Konuşma geçmişine ekle
+            self.add_to_conversation_history(user_id, "assistant", f"Düzenlenmiş içerik: {result['content'][:200]}...")
+            
+            content_preview = result['content'][:500] + "..." if len(result['content']) > 500 else result['content']
+            
+            keyboard = [
+                [InlineKeyboardButton("✅ Uygun - Paylaş", callback_data="approve")],
+                [InlineKeyboardButton("✏️ Daha Fazla Düzenle", callback_data="edit")],
+                [InlineKeyboardButton("🔄 Yeniden Üret", callback_data="regenerate")]
+            ]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            
+            await loading_msg.edit_text(
+                f"✏️ **Düzenlenmiş İçerik:**\n\n{content_preview}\n\n"
+                f"Bu şekilde nasıl? Başka bir değişiklik istersen söyle!",
+                parse_mode='Markdown',
+                reply_markup=reply_markup
+            )
+        else:
+            await loading_msg.edit_text(
+                f"❌ Düzenleme hatası: {result['error']}\n\nLütfen tekrar deneyin."
+            )
     
     async def handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Buton tıklamalarını işler"""
@@ -123,8 +232,8 @@ Bir fikir paylaşmaya başla! 🚀
         
         if query.data == "approve":
             await self.approve_content(query, session)
-        elif query.data == "reject":
-            await self.reject_content(query, session)
+        elif query.data == "edit":
+            await self.request_feedback(query, session)
         elif query.data == "regenerate":
             await self.regenerate_content(query, session)
     
@@ -132,9 +241,10 @@ Bir fikir paylaşmaya başla! 🚀
         """İçeriği onaylar ve Instagram'a paylaşır"""
         await query.answer("📤 Instagram'a paylaşılıyor...")
         
-        # Instagram paylaşımı
+        # Instagram paylaşımı (görsel ile)
         result = await self.instagram_service.post_to_instagram(
-            session['generated_content']
+            session['generated_content'],
+            session.get('generated_image')
         )
         
         if result['success']:
@@ -155,38 +265,57 @@ Bir fikir paylaşmaya başla! 🚀
         # Oturumu temizle
         del self.user_sessions[query.from_user.id]
     
-    async def reject_content(self, query, session):
-        """İçeriği reddeder"""
+    async def request_feedback(self, query, session):
+        """Geri bildirim ister"""
         await query.edit_message_text(
-            "❌ İçerik reddedildi.\n\n"
-            "Yeni bir fikir paylaşmak için /start yazın."
+            "✏️ **İçeriği düzenlemek istiyorsun!**\n\n"
+            "Beğenmediğin kısımları söyle, nasıl değiştirmemi istediğini belirt.\n\n"
+            "Örnek:\n"
+            "• 'Başlığı daha çekici yap'\n"
+            "• 'Daha kısa olsun'\n"
+            "• 'Hashtag'leri değiştir'\n"
+            "• 'Tonunu daha samimi yap'",
+            parse_mode='Markdown'
         )
         
-        # Oturumu temizle
-        del self.user_sessions[query.from_user.id]
+        session['state'] = 'waiting_for_feedback'
     
     async def regenerate_content(self, query, session):
         """İçeriği yeniden üretir"""
         await query.answer("🔄 Yeniden üretiliyor...")
         
-        # Yeni içerik üret
-        result = await self.ai_service.generate_post_content(session['current_idea'])
+        # Konuşma geçmişini al
+        conversation_context = self.get_conversation_context(query.from_user.id)
+        
+        # Yeni içerik üret (konuşma geçmişi ile)
+        enhanced_idea = f"{session['current_idea']}\n\n{conversation_context}"
+        result = await self.ai_service.generate_post_content(enhanced_idea, "Dil konuşma terapisti")
         
         if result['success']:
             session['generated_content'] = result['content']
+            
+            # Yeni görsel üret
+            image_result = await self.ai_service.generate_image(result['content'])
+            if image_result['success']:
+                session['generated_image'] = image_result['image_url']
             
             content_preview = result['content'][:500] + "..." if len(result['content']) > 500 else result['content']
             
             keyboard = [
                 [InlineKeyboardButton("✅ Uygun - Paylaş", callback_data="approve")],
-                [InlineKeyboardButton("❌ Uygun Değil", callback_data="reject")],
+                [InlineKeyboardButton("✏️ Düzenle", callback_data="edit")],
                 [InlineKeyboardButton("🔄 Yeniden Üret", callback_data="regenerate")]
             ]
             reply_markup = InlineKeyboardMarkup(keyboard)
             
+            message_text = f"📝 **Yeniden Üretilen İçerik:**\n\n{content_preview}\n\n"
+            if session['generated_image']:
+                message_text += "🖼️ **Yeni görsel de üretildi!**\n\n"
+            
+            message_text += "Bu içerik uygun mu? Beğenmediğin kısımları söyleyebilirsin."
+            
             await query.edit_message_text(
-                f"📝 **Yeniden Üretilen İçerik:**\n\n{content_preview}\n\n"
-                f"Bu içerik uygun mu?",
+                message_text,
                 parse_mode='Markdown',
                 reply_markup=reply_markup
             )

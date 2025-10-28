@@ -66,6 +66,25 @@
     },
     {
       "parameters": {
+        "url": "http://localhost:8000/generate-image",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "content",
+              "value": "={{ $json.content }}"
+            }
+          ]
+        }
+      },
+      "id": "ai-generate-image",
+      "name": "AI Görsel Üret",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
         "url": "http://localhost:8000/review-content",
         "sendBody": true,
         "bodyParameters": {
@@ -81,7 +100,7 @@
       "name": "AI İçerik İncele",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.1,
-      "position": [900, 200]
+      "position": [1120, 200]
     },
     {
       "parameters": {
@@ -109,7 +128,7 @@
       "name": "Uygunluk Kontrolü",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [1120, 200]
+      "position": [1340, 200]
     },
     {
       "parameters": {
@@ -120,6 +139,10 @@
             {
               "name": "content",
               "value": "={{ $json.content }}"
+            },
+            {
+              "name": "image_url",
+              "value": "={{ $json.image_url }}"
             }
           ]
         }
@@ -128,7 +151,7 @@
       "name": "Instagram'a Paylaş",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.1,
-      "position": [1340, 100]
+      "position": [1560, 100]
     },
     {
       "parameters": {
@@ -139,7 +162,7 @@
       "name": "Başarı Yanıtı",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
-      "position": [1560, 100]
+      "position": [1780, 100]
     },
     {
       "parameters": {
@@ -150,7 +173,7 @@
       "name": "Red Yanıtı",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
-      "position": [1340, 300]
+      "position": [1560, 300]
     },
     {
       "parameters": {
@@ -161,7 +184,7 @@
       "name": "Hata Yanıtı",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
-      "position": [900, 400]
+      "position": [1120, 400]
     }
   ],
   "connections": {
@@ -191,7 +214,7 @@
       "main": [
         [
           {
-            "node": "ai-review",
+            "node": "ai-generate-image",
             "type": "main",
             "index": 0
           }
@@ -199,6 +222,17 @@
         [
           {
             "node": "error-response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ai-generate-image": {
+      "main": [
+        [
+          {
+            "node": "ai-review",
             "type": "main",
             "index": 0
           }

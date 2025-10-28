@@ -34,8 +34,19 @@ class ReviewResponse(BaseModel):
     score: Optional[int] = None
     suggestions: Optional[List[str]] = None
 
+class ImageRequest(BaseModel):
+    content: str
+
+class ImageResponse(BaseModel):
+    success: bool
+    image_url: Optional[str] = None
+    image_base64: Optional[str] = None
+    prompt: Optional[str] = None
+    error: Optional[str] = None
+
 class InstagramPostRequest(BaseModel):
     content: str
+    image_url: Optional[str] = None
     media_urls: Optional[List[str]] = None
     hashtags: Optional[List[str]] = None
 
@@ -87,13 +98,35 @@ async def review_content(request: ReviewRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/generate-image", response_model=ImageResponse)
+async def generate_image(request: ImageRequest):
+    """
+    İçerik için dil terapisi temalı görsel üretir
+    """
+    try:
+        result = await ai_service.generate_image(request.content)
+        
+        return ImageResponse(
+            success=result['success'],
+            image_url=result.get('image_url'),
+            image_base64=result.get('image_base64'),
+            prompt=result.get('prompt'),
+            error=result.get('error')
+        )
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.post("/post-to-instagram", response_model=InstagramPostResponse)
 async def post_to_instagram(request: InstagramPostRequest):
     """
     Instagram'a post paylaşır
     """
     try:
-        result = await instagram_service.post_to_instagram(request.content)
+        result = await instagram_service.post_to_instagram(
+            content=request.content,
+            image_url=request.image_url
+        )
         
         return InstagramPostResponse(
             success=result['success'],

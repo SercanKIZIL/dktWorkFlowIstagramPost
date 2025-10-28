@@ -22,3 +22,7 @@ class Config:
     AI_MODEL = "gpt-4"
     MAX_TOKENS = 1000
     TEMPERATURE = 0.7
+    
+    # Bing Image Creator
+    BING_API_KEY = os.getenv('BING_API_KEY')
+    BING_ENDPOINT = "https://api.bing.microsoft.com/v7.0/images/search"

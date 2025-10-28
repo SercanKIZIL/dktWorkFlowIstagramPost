@@ -10,13 +10,16 @@ class InstagramService:
         self.app_secret = Config.INSTAGRAM_APP_SECRET
         self.base_url = "https://graph.facebook.com/v18.0"
     
-    async def post_to_instagram(self, content: str) -> Dict:
+    async def post_to_instagram(self, content: str, image_url: str = None) -> Dict:
         """
         Instagram'a post paylaşır
         """
         try:
-            # 1. Media container oluştur (metin postu için)
-            media_result = await self._create_media_container(content)
+            # 1. Media container oluştur (görsel varsa görsel postu, yoksa metin postu)
+            if image_url:
+                media_result = await self._create_media_container_with_image(content, image_url)
+            else:
+                media_result = await self._create_media_container(content)
             
             if not media_result['success']:
                 return media_result
@@ -70,6 +73,40 @@ class InstagramService:
             return {
                 'success': False,
                 'error': f"Media container hatası: {str(e)}"
+            }
+    
+    async def _create_media_container_with_image(self, content: str, image_url: str) -> Dict:
+        """
+        Instagram media container oluşturur (görsel ile)
+        """
+        url = f"{self.base_url}/{Config.INSTAGRAM_APP_ID}/media"
+        
+        data = {
+            'access_token': self.access_token,
+            'image_url': image_url,
+            'caption': content,
+            'media_type': 'IMAGE'
+        }
+        
+        try:
+            response = requests.post(url, data=data)
+            result = response.json()
+            
+            if response.status_code == 200 and 'id' in result:
+                return {
+                    'success': True,
+                    'container_id': result['id']
+                }
+            else:
+                return {
+                    'success': False,
+                    'error': f"Media container hatası: {result.get('error', 'Bilinmeyen hata')}"
+                }
+                
+        except Exception as e:
+            return {
+                'success': False,
+                'error': f"Media container oluşturma hatası: {str(e)}"
             }
     
     async def _publish_media(self, container_id: str) -> Dict:
