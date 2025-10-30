@@ -48,7 +48,7 @@ Bu yerel kurulum için:
 3. Password: `admin123` yaz
 4. Login butonuna tıkla
 5. ✅ Giriş yapmış olursun!
-
+6.test
 ## 💡 Farkı:
 
 ```
