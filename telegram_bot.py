@@ -53,16 +53,20 @@ class TelegramBot:
         
         self.save_conversation_history()
     
-    def get_conversation_context(self, user_id: int) -> str:
-        """Kullanıcının konuşma geçmişini döndürür"""
+    def get_conversation_history(self, user_id: int, limit: int = 5) -> str:
+        """Kullanıcının konuşma geçmişini döndürür (geri bildirimleri dahil)"""
         if user_id not in self.conversation_history:
             return ""
         
-        context = "Önceki konuşmalar:\n"
-        for msg in self.conversation_history[user_id][-5:]:  # Son 5 mesaj
-            context += f"{msg['role']}: {msg['content']}\n"
+        history = ""
+        recent_messages = self.conversation_history[user_id][-limit:]
         
-        return context
+        for msg in recent_messages:
+            role = msg['role']
+            content = msg['content'][:200] if len(msg['content']) > 200 else msg['content']
+            history += f"{role}: {content}\n"
+        
+        return history
         
     async def start_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Bot başlatma komutu"""
@@ -127,7 +131,7 @@ Bir fikir paylaşmaya başla! 🚀
         loading_msg = await update.message.reply_text("🤖 AI içerik ve görsel üretiyor... Lütfen bekleyin.")
         
         # Konuşma geçmişini al
-        conversation_context = self.get_conversation_context(user_id)
+        conversation_context = self.get_conversation_history(user_id, limit=3)
         
         # AI içerik üretimi (konuşma geçmişi ile)
         enhanced_idea = f"{idea}\n\n{conversation_context}"
@@ -138,14 +142,22 @@ Bir fikir paylaşmaya başla! 🚀
             session['generated_content'] = result['content']
             
             # Görsel üretimi
-            image_result = await self.ai_service.generate_image(result['content'])
-            if image_result['success']:
-                session['generated_image'] = image_result['image_url']
+            try:
+                image_result = await self.ai_service.generate_image(result['content'])
+                if image_result['success']:
+                    session['generated_image'] = image_result.get('image_url') or image_result.get('image_base64')
+                    logger.info(f"✅ Görsel üretildi: {image_result.get('image_url', 'base64')[:50]}")
+                else:
+                    logger.warning(f"⚠️ Görsel üretilemedi: {image_result.get('error', 'Bilinmeyen hata')}")
+                    session['generated_image'] = None
+            except Exception as e:
+                logger.error(f"❌ Görsel üretim hatası: {e}")
+                session['generated_image'] = None
             
             session['state'] = 'reviewing_content'
             
-            # İçeriği göster
-            content_preview = result['content'][:500] + "..." if len(result['content']) > 500 else result['content']
+            # İçeriği göster (tam içerik)
+            full_content = result['content']
             
             keyboard = [
                 [InlineKeyboardButton("✅ Uygun - Paylaş", callback_data="approve")],
@@ -154,9 +166,13 @@ Bir fikir paylaşmaya başla! 🚀
             ]
             reply_markup = InlineKeyboardMarkup(keyboard)
             
-            message_text = f"📝 **Üretilen İçerik:**\n\n{content_preview}\n\n"
-            if session['generated_image']:
+            message_text = f"📝 **Üretilen İçerik:**\n\n{full_content}\n\n"
+            
+            # Görsel durumu
+            if session.get('generated_image'):
                 message_text += "🖼️ **Görsel de üretildi!**\n\n"
+            else:
+                message_text += "⚠️ Görsel üretilemedi (metin postu olarak paylaşılacak)\n\n"
             
             message_text += "Bu içerik uygun mu? Beğenmediğin kısımları söyleyebilirsin."
             
@@ -181,14 +197,48 @@ Bir fikir paylaşmaya başla! 🚀
         # Loading mesajı
         loading_msg = await update.message.reply_text("✏️ Geri bildiriminizi işliyorum...")
         
+        # Konuşma geçmişini al (önceki geri bildirimleri dahil)
+        conversation_context = self.get_conversation_history(user_id, limit=5)
+        
         # AI ile içeriği düzenle
         edit_prompt = f"""
-        Mevcut içerik: {session['generated_content']}
+        DÜZENLEME GÖREVİ - KRİTİK!
         
-        Kullanıcı geri bildirimi: {feedback_text}
+        ORİJİNAL İÇERİK (Başlangıç):
+        {session.get('original_content', session['generated_content'])}
         
-        Bu geri bildirime göre içeriği düzenle. Kullanıcının istediği değişiklikleri yap.
+        MEVCUT İÇERİK (Son hali):
+        {session['generated_content']}
+        
+        ÖNCEKİ GERİ BİLDİRİMLER (Konuşma geçmişi):
+        {conversation_context}
+        
+        YENİ GERİ BİLDİRİM:
+        {feedback_text}
+        
+        MUTLAKA UYULMASI GEREKEN KURALLAR:
+        1. Kullanıcının SON geri bildirimini KELİME KELİME ve TAM OLARAK uygula
+        2. Önceki tüm geri bildirimleri de hatırla ve uygula
+        3. Eğer "{feedback_text}" diyorsa, BUNU MUTLAKA YAP
+        4. İçeriği TAM ve EKSİKSİZ düzenle - yarım bırakma
+        5. Bağlamı koru - önceki geri bildirimleri unutma
+        6. SADECE TÜRKÇE kullan
+        
+        ÖRNEKLER:
+        - "2. paragraf olmasın" → 2. paragrafı TAMAMEN SİL
+        - "Kısalt" → İçeriği GERÇEKTEN KISALT (önceki versiyondan daha kısa)
+        - "Başlık değişsin" → Başlığı TAMAMEN DEĞİŞTİR
+        
+        ŞİMDİ NE YAPMALISIN:
+        Kullanıcı "{feedback_text}" istiyor.
+        Bu istediği şeyi TAM OLARAK, KELİME KELİME yap!
+        Önceki geri bildirimleri de unutma!
+        İçeriği TAM ve EKSİKSİZ hazırla!
         """
+        
+        # Orijinal içeriği sakla (ilk kez düzenleniyorsa)
+        if 'original_content' not in session:
+            session['original_content'] = session['generated_content']
         
         result = await self.ai_service.generate_post_content(edit_prompt, "Dil konuşma terapisti")
         
@@ -199,7 +249,8 @@ Bir fikir paylaşmaya başla! 🚀
             # Konuşma geçmişine ekle
             self.add_to_conversation_history(user_id, "assistant", f"Düzenlenmiş içerik: {result['content'][:200]}...")
             
-            content_preview = result['content'][:500] + "..." if len(result['content']) > 500 else result['content']
+            # Tam içeriği göster
+            full_content = result['content']
             
             keyboard = [
                 [InlineKeyboardButton("✅ Uygun - Paylaş", callback_data="approve")],
@@ -209,7 +260,7 @@ Bir fikir paylaşmaya başla! 🚀
             reply_markup = InlineKeyboardMarkup(keyboard)
             
             await loading_msg.edit_text(
-                f"✏️ **Düzenlenmiş İçerik:**\n\n{content_preview}\n\n"
+                f"✏️ **Düzenlenmiş İçerik:**\n\n{full_content}\n\n"
                 f"Bu şekilde nasıl? Başka bir değişiklik istersen söyle!",
                 parse_mode='Markdown',
                 reply_markup=reply_markup
@@ -285,7 +336,7 @@ Bir fikir paylaşmaya başla! 🚀
         await query.answer("🔄 Yeniden üretiliyor...")
         
         # Konuşma geçmişini al
-        conversation_context = self.get_conversation_context(query.from_user.id)
+        conversation_context = self.get_conversation_history(query.from_user.id, limit=3)
         
         # Yeni içerik üret (konuşma geçmişi ile)
         enhanced_idea = f"{session['current_idea']}\n\n{conversation_context}"
@@ -295,11 +346,20 @@ Bir fikir paylaşmaya başla! 🚀
             session['generated_content'] = result['content']
             
             # Yeni görsel üret
-            image_result = await self.ai_service.generate_image(result['content'])
-            if image_result['success']:
-                session['generated_image'] = image_result['image_url']
+            try:
+                image_result = await self.ai_service.generate_image(result['content'])
+                if image_result['success']:
+                    session['generated_image'] = image_result.get('image_url') or image_result.get('image_base64')
+                    logger.info(f"✅ Yeni görsel üretildi")
+                else:
+                    logger.warning(f"⚠️ Görsel üretilemedi: {image_result.get('error', 'Bilinmeyen hata')}")
+                    session['generated_image'] = None
+            except Exception as e:
+                logger.error(f"❌ Görsel üretim hatası: {e}")
+                session['generated_image'] = None
             
-            content_preview = result['content'][:500] + "..." if len(result['content']) > 500 else result['content']
+            # Tam içeriği göster
+            full_content = result['content']
             
             keyboard = [
                 [InlineKeyboardButton("✅ Uygun - Paylaş", callback_data="approve")],
@@ -308,9 +368,13 @@ Bir fikir paylaşmaya başla! 🚀
             ]
             reply_markup = InlineKeyboardMarkup(keyboard)
             
-            message_text = f"📝 **Yeniden Üretilen İçerik:**\n\n{content_preview}\n\n"
-            if session['generated_image']:
+            message_text = f"📝 **Yeniden Üretilen İçerik:**\n\n{full_content}\n\n"
+            
+            # Görsel durumu
+            if session.get('generated_image'):
                 message_text += "🖼️ **Yeni görsel de üretildi!**\n\n"
+            else:
+                message_text += "⚠️ Görsel üretilemedi (metin postu olarak paylaşılacak)\n\n"
             
             message_text += "Bu içerik uygun mu? Beğenmediğin kısımları söyleyebilirsin."
             

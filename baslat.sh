@@ -26,22 +26,35 @@ fi
 echo "✅ Docker Desktop aktif"
 echo ""
 
-# 3. n8n başlatma
-echo "3️⃣ n8n başlatılıyor..."
+# 3. n8n ve Ollama başlatma
+echo "3️⃣ Servisler başlatılıyor..."
 docker-compose up -d
-sleep 3
-echo "✅ n8n başlatıldı: http://localhost:5678"
+sleep 5
+echo "✅ Servisler başlatıldı"
 echo ""
 
-# 4. MCP Server başlatma
-echo "4️⃣ MCP Server başlatılıyor..."
-python3 mcp_server.py &
-sleep 2
-echo "✅ MCP Server başlatıldı: http://localhost:8000"
+# 4. Ollama kontrolü ve model indirme
+echo "4️⃣ Ollama modeli kontrol ediliyor..."
+if docker ps | grep -q instagram-ai-ollama; then
+    # Ollama modeli var mı kontrol et
+    if ! docker exec instagram-ai-ollama ollama list 2>/dev/null | grep -q llama3.2; then
+        echo "⚠️  Llama3.2 modeli bulunamadı. İndiriliyor (2-5 dakika sürebilir)..."
+        docker exec instagram-ai-ollama ollama pull llama3.2
+        echo "✅ Model indirildi"
+    else
+        echo "✅ Llama3.2 modeli mevcut"
+    fi
+else
+    echo "⚠️  Ollama container'ı bulunamadı"
+fi
 echo ""
 
-# 5. Telegram Bot başlatma
-echo "5️⃣ Telegram Bot başlatılıyor..."
+# 5. n8n bilgisi
+echo "5️⃣ n8n: http://localhost:5678"
+echo ""
+
+# 6. Telegram Bot bilgisi
+echo "6️⃣ Telegram Bot Docker container içinde çalışıyor"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo "                    ✅ Sistem Hazır!"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
