@@ -45,3 +45,9 @@ class Config:
     
     # Hugging Face (Ücretsiz görsel üretimi)
     HUGGINGFACE_IMAGE_MODEL = os.getenv('HUGGINGFACE_IMAGE_MODEL', 'stabilityai/stable-diffusion-2-1')
+    
+    # Stable Diffusion (Local - Ücretsiz ve Limitsiz)
+    STABLE_DIFFUSION_URL = os.getenv('STABLE_DIFFUSION_URL', 'http://localhost:7860')
+
+    # PEXELS API Key
+    PEXELS_API_KEY = os.getenv('PEXELS_API_KEY')

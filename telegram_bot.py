@@ -7,6 +7,9 @@ from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQu
 from ai_service import AIService
 from instagram_service import InstagramService
 from config import Config
+from io import BytesIO
+from video_generation import generate_instagram_reel
+import base64
 
 # Logging
 logging.basicConfig(level=logging.INFO)
@@ -67,6 +70,36 @@ class TelegramBot:
             history += f"{role}: {content}\n"
         
         return history
+    
+    def _detect_intent(self, text: str) -> str:
+        """Kullanıcı niyelini algılar (görsel, kısalt, uzat, sil, başlık)"""
+        text_lower = text.lower()
+        
+        image_keywords = ['görsel', 'görsel oluştur', 'görsel üret', 'image', 'fotoğraf', 'resim', 'görüntü', 'image generate']
+        if any(kw in text_lower for kw in image_keywords):
+            return 'image'
+        
+        shorten_keywords = ['kısalt', 'kısa olsun', '%80 kısalt', 'daha kısa', 'kısaltsın']
+        if any(kw in text_lower for kw in shorten_keywords):
+            return 'shorten'
+        
+        extend_keywords = ['uzat', 'daha uzun', 'genişlet', 'detaylı yap']
+        if any(kw in text_lower for kw in extend_keywords):
+            return 'extend'
+        
+        delete_keywords = ['sil', 'paragraf olmasın', 'çıkar', 'kaldır']
+        if any(kw in text_lower for kw in delete_keywords):
+            return 'delete'
+        
+        title_keywords = ['başlık', 'başlığı değiş', 'başlığı değişsin']
+        if any(kw in text_lower for kw in title_keywords):
+            return 'title'
+        
+        video_keywords = ['video', 'video oluştur', 'reel', '🎥']
+        if any(kw in text_lower for kw in video_keywords):
+            return 'video'
+        
+        return 'edit'  # Varsayılan: düzenleme
         
     async def start_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Bot başlatma komutu"""
@@ -194,9 +227,117 @@ Bir fikir paylaşmaya başla! 🚀
         # Konuşma geçmişine ekle
         self.add_to_conversation_history(user_id, "user", f"Geri bildirim: {feedback_text}")
         
-        # Loading mesajı
-        loading_msg = await update.message.reply_text("✏️ Geri bildiriminizi işliyorum...")
+        # Niyet algıla
+        intent = self._detect_intent(feedback_text)
         
+        # Loading mesajı
+        if intent == 'image':
+            loading_msg = await update.message.reply_text("🖼️ Görsel üretiliyor... Lütfen bekleyin (10-30 saniye sürebilir).")
+        elif intent == 'video':
+            loading_msg = await update.message.reply_text("🎬 Video oluşturuluyor... Lütfen bekleyin (1-2 dakika sürebilir).")
+        else:
+            loading_msg = await update.message.reply_text("✏️ Geri bildiriminizi işliyorum...")
+        
+        # Eğer görsel isteğiyse, doğrudan görsel üret
+        if intent == 'image':
+            try:
+                image_result = await self.ai_service.generate_image(session['generated_content'])
+                if image_result['success']:
+                    session['generated_image'] = image_result.get('image_url') or image_result.get('image_base64')
+                    logger.info(f"✅ Görsel başarıyla üretildi")
+                    
+                    # Görsel başarısıyla oluşturulduysa mesajı güncelle
+                    keyboard = [
+                        [InlineKeyboardButton("✅ Uygun - Paylaş", callback_data="approve")],
+                        [InlineKeyboardButton("✏️ Düzenle", callback_data="edit")],
+                        [InlineKeyboardButton("🔄 Yeniden Üret", callback_data="regenerate")]
+                    ]
+                    reply_markup = InlineKeyboardMarkup(keyboard)
+                    
+                    # Görsel URL varsa, foto olarak gönder
+                    if image_result.get('image_url'):
+                        try:
+                            await loading_msg.delete()
+                            await update.message.reply_photo(
+                                photo=image_result['image_url'],
+                                caption=f"✅ **Görsel Hazır!**\n\n{session['generated_content'][:400]}",
+                                parse_mode='Markdown',
+                                reply_markup=reply_markup
+                            )
+                        except Exception as e:
+                            logger.error(f"Foto gönderimi hatası: {e}")
+                            await loading_msg.edit_text(
+                                f"✅ **Görsel başarıyla oluşturuldu!**\n\n"
+                                f"🖼️ Görsel hazır. İçerik:\n\n{session['generated_content']}\n\n"
+                                f"Başka bir düzenleme veya paylaşmaya hazır mısınız?",
+                                parse_mode='Markdown',
+                                reply_markup=reply_markup
+                            )
+                    else:
+                        await loading_msg.edit_text(
+                            f"✅ **Görsel başarıyla oluşturuldu!**\n\n"
+                            f"🖼️ Görsel hazır. İçerik:\n\n{session['generated_content']}\n\n"
+                            f"Başka bir düzenleme veya paylaşmaya hazır mısınız?",
+                            parse_mode='Markdown',
+                            reply_markup=reply_markup
+                        )
+                    return
+                else:
+                    error_msg = image_result.get('error', 'Bilinmeyen hata')
+                    logger.warning(f"⚠️ Görsel üretilemedi: {error_msg}")
+                    await loading_msg.edit_text(
+                        f"❌ **Görsel üretilemedi**\n\n"
+                        f"Sebep: {error_msg}\n\n"
+                        f"İpucu:\n"
+                        f"• İlk görsel isteğinde model ısınıyor (10-30 saniye sürebilir)\n"
+                        f"• 30 saniye bekleyip tekrar deneyebilirsiniz\n"
+                        f"• Metin postu olarak devam edebilirsiniz",
+                        parse_mode='Markdown'
+                    )
+                    session['state'] = 'reviewing_content'
+                    return
+            except Exception as e:
+                logger.error(f"❌ Görsel üretim hatası: {e}")
+                await loading_msg.edit_text(
+                    f"❌ **Hata oluştu**\n\nLütfen tekrar deneyin."
+                )
+                return
+        
+        # Video isteğiyse, video oluştur
+        if intent == 'video':
+            try:
+                logger.info("🎬 Video oluşturuluyor...")
+                video_result = await generate_instagram_reel(
+                    session['generated_content'],
+                    [session.get('generated_image')] if session.get('generated_image') else None
+                )
+                
+                if video_result['success']:
+                    video_path = video_result['video_path']
+                    logger.info(f"✅ Video oluşturuldu: {video_path}")
+                    
+                    # Video dosyasını gönder
+                    with open(video_path, 'rb') as video_file:
+                        await loading_msg.delete()
+                        await update.message.reply_video(
+                            video=video_file,
+                            caption="✅ **Video Hazır!**\n\n🎥 Instagram Reels'e paylaşmaya hazır.\n\n👣 Konuşan Adımlar (DKT)",
+                            parse_mode='Markdown'
+                        )
+                else:
+                    error_msg = video_result.get('error', 'Bilinmeyen hata')
+                    logger.error(f"⚠️ Video oluşturulamadı: {error_msg}")
+                    await loading_msg.edit_text(
+                        f"❌ **Video oluşturulamadı**\n\nSebep: {error_msg}\n\nLütfen tekrar deneyin.",
+                        parse_mode='Markdown'
+                    )
+                return
+            except Exception as e:
+                logger.error(f"❌ Video oluşturma hatası: {e}")
+                await loading_msg.edit_text(f"❌ Hata: {str(e)}", parse_mode='Markdown')
+                return
+        
+                # Diğer niyet türleri için metin düzenlemesi
         # Konuşma geçmişini al (önceki geri bildirimleri dahil)
         conversation_context = self.get_conversation_history(user_id, limit=5)
         

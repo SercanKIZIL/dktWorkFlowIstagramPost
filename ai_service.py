@@ -66,6 +66,8 @@ class AIService:
         system_prompt = f"""
         Sen bir dil konuşma terapisti için Instagram post içeriği üreten bir AI asistanısın.
         
+        📱 MARKA: Konuşan Adımlar (DKT)
+        
         Kullanıcı profili: {user_context}
         Ton: {selected_tone}
         Stil: {selected_style}
@@ -80,21 +82,30 @@ class AIService:
         
         ÖNEMLİ: Her seferinde farklı ve yaratıcı içerik üret. Tekrarlama!
         
+        INSTAGRAM POST FORMATI (ZORUNLU):
+        - Başlık: Çekici, farklı, kısa (3-8 kelime)
+        - Ana İçerik: 3-5 paragraf, her paragraf 2-4 cümle
+        - Call-to-Action: Etkili ve net ("Konuşan Adımlar ile iletişime geçin!" gibi)
+        - Hashtag'ler: 8-12 adet, SADECE TÜRKÇE, çeşitli
+        - Emoji'ler: Uygun yerlerinde (aşırıya kaçmadan)
+        
         Görevlerin:
         1. Verilen fikri Instagram post formatına uygun hale getir
         2. Dil konuşma terapisi alanında uzman içerik üret
         3. {selected_tone} bir ton kullan
         4. {selected_style} bir yaklaşım benimse
-        5. Hashtag'ler ekle (farklı olanlar, SADECE TÜRKÇE)
-        6. Emoji'ler kullan (aşırıya kaçmadan)
-        7. Her seferinde farklı açılar ve perspektifler kullan
-        8. TÜM METİN SADECE TÜRKÇE OLMALI
+        5. "Konuşan Adımlar (DKT)" markasını yansıtır (profesyonel, güvenilir, samimi)
+        6. Hashtag'ler ekle (farklı olanlar, SADECE TÜRKÇE)
+        7. Emoji'ler kullan (aşırıya kaçmadan)
+        8. Her seferinde farklı açılar ve perspektifler kullan
+        9. TÜM METİN SADECE TÜRKÇE OLMALI
+        10. Her satırın mantıklı ve bağlantılı olması
         
         Format:
         - Başlık (çekici ve farklı, TÜRKÇE)
-        - Ana içerik (2-3 paragraf, yaratıcı, SADECE TÜRKÇE)
-        - Hashtag'ler (çeşitli, TÜRKÇE)
-        - Call-to-action (farklı, TÜRKÇE)
+        - Ana içerik (3-5 paragraf, yaratıcı, SADECE TÜRKÇE)
+        - Hashtag'ler (çeşitli, 8-12, TÜRKÇE)
+        - Call-to-action (Konuşan Adımlar markalı, TÜRKÇE)
         """
         
         user_prompt = f"""
@@ -103,6 +114,8 @@ class AIService:
         Bu fikri Instagram post formatında hazırla. Dil konuşma terapisi alanında uzman, 
         {selected_tone} ve {selected_style} bir içerik oluştur.
         
+        MARKALAMA: Tüm içerikte "Konuşan Adımlar (DKT)" ruhunu yansıt: profesyonel, güvenilir, samimi ve eğitici.
+        
         KRİTİK KURALLAR:
         - SADECE TÜRKÇE KULLAN - Hiçbir yabancı kelime kullanma
         - YAZIM KURALLARINA DİKKAT ET - Türkçe yazım kurallarına %100 uy
@@ -110,12 +123,19 @@ class AIService:
         - Hiçbir dil karışıklığı yapma
         - Türkçe karakterleri doğru kullan
         
+        INSTAGRAM FORMAT (MUTLAKA):
+        • Başlık (3-8 kelime, çekici ve farklı)
+        • 3-5 paragraf (her paragraf 2-4 cümle)
+        • Call-to-Action (Konuşan Adımlar referanslı)
+        • 8-12 Türkçe hashtag
+        
         ÖNEMLİ: 
         - Her seferinde farklı bir yaklaşım kullan
         - Yaratıcı ve özgün ol
         - Tekrarlama yapma
         - Zaman damgası: {timestamp}
         - SADECE TÜRKÇE YAZ
+        - Konuşan Adımlar markalı, profesyonel bir ton koru
         """
         
         try:
@@ -237,14 +257,33 @@ class AIService:
             # Görsel provider'a göre görsel üret
             image_provider = Config.IMAGE_PROVIDER
             
-            if image_provider == 'huggingface':
+            # Görsel üretimini atla
+            if image_provider == 'skip' or image_provider == 'none':
+                # Görsel üretimini atla
+                return {
+                    "success": False,
+                    "error": "Görsel üretimi şu an devre dışı",
+                    "image_url": None
+                }
+            elif image_provider == 'pexels':
+                # Pexels API (Ücretsiz)
+                return await self._generate_image_pexels(image_prompt)
+            elif image_provider == 'huggingface':
                 # Hugging Face Inference API (Ücretsiz)
                 return await self._generate_image_huggingface(image_prompt)
             elif image_provider == 'bing':
                 # Bing Image Creator
                 return await self._generate_image_bing(image_prompt)
+            elif image_provider == 'local':
+                # Local Stable Diffusion (Ücretsiz ve Limitsiz)
+                return await self._generate_image_local(image_prompt)
             else:
-                return await self._generate_image_huggingface(image_prompt)
+                # Varsayılan: atla
+                return {
+                    "success": False,
+                    "error": "Görsel üretimi yapılandırılmamış",
+                    "image_url": None
+                }
             
         except Exception as e:
             return {
@@ -352,6 +391,68 @@ class AIService:
             "image_url": None
         }
     
+    async def _generate_image_local(self, prompt: str) -> Dict:
+        """Local Stable Diffusion ile görsel üretir"""
+        try:
+            # Local Stable Diffusion endpoint
+            url = f"{Config.STABLE_DIFFUSION_URL}/api/txt2img"
+            headers = {"Content-Type": "application/json"}
+            
+            payload = {
+                "prompt": prompt,
+                "negative_prompt": "ugly, blurry, low quality, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry",
+                "steps": 20,
+                "cfg_scale": 7,
+                "width": 512,
+                "height": 512,
+                "sampler_name": "DPM++ 2M Karras"
+            }
+            
+            response = requests.post(url, headers=headers, json=payload, timeout=60)
+            
+            if response.status_code == 200:
+                image_data = response.json()
+                if image_data.get('images') and len(image_data['images']) > 0:
+                    # Base64 encoded image
+                    image_base64 = image_data['images'][0]
+                    
+                    return {
+                        "success": True,
+                        "image_base64": image_base64,
+                        "prompt": prompt
+                    }
+                else:
+                    return {
+                        "success": False,
+                        "error": "Görsel üretilemedi veya yanıt formatı yanlış",
+                        "image_url": None
+                    }
+            elif response.status_code == 429:
+                return {
+                    "success": False,
+                    "error": "Çok fazla istek, lütfen biraz bekleyin",
+                    "image_url": None
+                }
+            else:
+                error_msg = response.text[:200] if response.text else f"HTTP {response.status_code}"
+                return {
+                    "success": False,
+                    "error": f"Local Stable Diffusion hatası: {error_msg}",
+                    "image_url": None
+                }
+        except requests.exceptions.Timeout:
+            return {
+                "success": False,
+                "error": "Görsel üretimi zaman aşımına uğradı",
+                "image_url": None
+            }
+        except Exception as e:
+            return {
+                "success": False,
+                "error": f"Görsel üretim hatası: {str(e)}",
+                "image_url": None
+            }
+    
     def _extract_keywords(self, content: str) -> str:
         """İçerikten anahtar kelimeleri çıkarır"""
         # Dil terapisi ile ilgili anahtar kelimeler
@@ -370,3 +471,68 @@ class AIService:
         
         # En fazla 3 anahtar kelime döndür
         return ", ".join(found_keywords[:3]) if found_keywords else "speech therapy"
+
+    async def _generate_image_pexels(self, prompt: str) -> Dict:
+        """Pexels API ile görsel arar ve döndürür"""
+        try:
+            # Pexels API endpoint
+            url = "https://api.pexels.com/v1/search"
+            
+            headers = {
+                "Authorization": Config.PEXELS_API_KEY
+            }
+            
+            # Çocuk-friendly, animasyon/çizgi roman tarzı görseller ara
+            keywords = "children illustration animation cartoon therapy"
+            
+            # Rastgele sayfa seç (her seferde farklı görsel)
+            import random
+            random_page = random.randint(1, 10)
+            
+            params = {
+                "query": keywords,
+                "per_page": 1,
+                "page": random_page,
+                "orientation": "landscape"
+            }
+            
+            response = requests.get(url, headers=headers, params=params, timeout=10)
+            
+            if response.status_code == 200:
+                data = response.json()
+                if data.get('photos') and len(data['photos']) > 0:
+                    photo = data['photos'][0]
+                    image_url = photo['src']['large']
+                    photographer = photo.get('photographer', 'Pexels')
+                    
+                    # Fotoğrafı base64'e dönüştür
+                    img_response = requests.get(image_url, timeout=10)
+                    if img_response.status_code == 200:
+                        image_base64 = base64.b64encode(img_response.content).decode('utf-8')
+                        
+                        return {
+                            "success": True,
+                            "image_url": image_url,
+                            "image_base64": image_base64,
+                            "prompt": prompt,
+                            "credit": photographer
+                        }
+            
+            return {
+                "success": False,
+                "error": "Pexels'de uygun fotoğraf bulunamadı",
+                "image_url": None
+            }
+            
+        except requests.exceptions.Timeout:
+            return {
+                "success": False,
+                "error": "Pexels API zaman aşımına uğradı",
+                "image_url": None
+            }
+        except Exception as e:
+            return {
+                "success": False,
+                "error": f"Pexels API hatası: {str(e)}",
+                "image_url": None
+            }
